@@ -1,4 +1,6 @@
 #include <iostream>
+#include <cmath>
+#include <limits>
 #include <string>
 using namespace std;
 class Product {
@@ -26,7 +28,7 @@ public:
     int getStock() { return stock; }
     int getReorderLevel() { return reorderLevel; }
     bool addStock(int qty) {
-        if (qty <= 0) return false;
+        if (qty <= 0 || qty > numeric_limits<int>::max() - stock) return false;
         stock += qty;
         return true;
     }
@@ -71,7 +73,8 @@ public:
     bool addProduct(string sku, string name, string category,
                     double price, double cost, int qty, int level) {
         if (count >= 100 || findProduct(sku) != -1 ||
-            sku == "" || name == "" || price < 0 || cost < 0 || qty < 0 || level < 0)
+            sku == "" || name == "" || !isfinite(price) || !isfinite(cost) ||
+            price < 0 || cost < 0 || qty < 0 || level < 0)
             return false;
 
         products[count].setProduct(sku, name, category, price, cost, qty, level);
@@ -139,7 +142,7 @@ private:
 public:
     PercentageDiscount(double p) { percentage = p; }
     double calculate(double amount) {
-        if (percentage < 0 || percentage > 100) return amount;
+        if (!isfinite(percentage) || percentage < 0 || percentage > 100) return amount;
         return amount - (amount * percentage / 100);
     }
     string getName() { return "Percentage discount"; }
@@ -151,7 +154,7 @@ private:
 public:
     FlatDiscount(double a) { amountOff = a; }
     double calculate(double amount) {
-        if (amountOff < 0) return amount;
+        if (!isfinite(amountOff) || amountOff < 0) return amount;
         if (amountOff > amount) return 0;
         return amount - amountOff;
     }
@@ -182,36 +185,38 @@ public:
     bool completeSale(Inventory &inventory, string sku, int qty) {
         Product *p = inventory.getProduct(sku);
         if (p == 0 || qty <= 0 || qty > p->getStock()) return false;
-        subtotal += p->getPrice() * qty;
         if (!inventory.sellStock(sku, qty)) return false;
+        subtotal += p->getPrice() * qty;
         return true;
     }
 
     void applyDiscount(Discount &d) {
         double newAmount = d.calculate(subtotal);
-        if (newAmount < 0) newAmount = 0;
+        if (!isfinite(newAmount) || newAmount < 0) newAmount = 0;
+        if (newAmount > subtotal) newAmount = subtotal;
         discountAmount = subtotal - newAmount;
-        subtotal = newAmount;
     }
 
     void calculateTotal(double taxRate) {
-        if (taxRate < 0) taxRate = 0;
-        tax = subtotal * taxRate / 100;
-        total = subtotal + tax;
+        if (!isfinite(taxRate) || taxRate < 0) taxRate = 0;
+        double discountedSubtotal = subtotal - discountAmount;
+        tax = discountedSubtotal * taxRate / 100;
+        total = discountedSubtotal + tax;
     }
 
     void printInvoice() {
         cout << "\n========== INVOICE ==========" << endl;
         cout << "Invoice number: " << invoiceNumber << endl;
-        cout << "Subtotal after discount: " << subtotal << endl;
+        cout << "Subtotal: " << subtotal << endl;
         cout << "Discount: " << discountAmount << endl;
+        cout << "Subtotal after discount: " << subtotal - discountAmount << endl;
         cout << "Tax: " << tax << endl;
         cout << "Grand total: " << total << endl;
         cout << "=============================" << endl;
     }
 
     double getTotal() { return total; }
-    double getSubtotal() { return subtotal; }
+    double getSubtotal() { return subtotal - discountAmount; }
 };
 int Billing::nextInvoice = 1001;
 class Supplier {
@@ -318,7 +323,8 @@ private:
 public:
     CashPayment(double cash) { cashReceived = cash; }
     bool pay(double amount) {
-        if (cashReceived < amount || amount < 0) return false;
+        if (!isfinite(cashReceived) || !isfinite(amount) ||
+            cashReceived < amount || amount < 0) return false;
         cout << "Change returned: " << cashReceived - amount << endl;
         return true;
     }
@@ -331,7 +337,7 @@ private:
 public:
     CardPayment(string card) { cardNumber = card; }
     bool pay(double amount) {
-        if (cardNumber == "" || amount <= 0) return false;
+        if (cardNumber == "" || !isfinite(amount) || amount <= 0) return false;
         cout << "Card payment approved (simulation)." << endl;
         return true;
     }
@@ -344,7 +350,7 @@ private:
 public:
     WalletPayment(double b) { balance = b; }
     bool pay(double amount) {
-        if (amount <= 0 || amount > balance) return false;
+        if (!isfinite(balance) || !isfinite(amount) || amount <= 0 || amount > balance) return false;
         balance -= amount;
         cout << "Remaining wallet balance: " << balance << endl;
         return true;
@@ -362,7 +368,8 @@ public:
     }
 
     void recordSale(double revenue, double cost, int units) {
-        if (revenue < 0 || cost < 0 || units <= 0) return;
+        if (!isfinite(revenue) || !isfinite(cost) ||
+            revenue < 0 || cost < 0 || units <= 0) return;
         totalRevenue += revenue;
         totalCost += cost;
         totalUnits += units;
@@ -454,7 +461,10 @@ int main() {
 
             Billing bill;
             double originalAmount = p->getPrice() * qty;
-            bill.completeSale(inventory, sku, qty);
+            if (!bill.completeSale(inventory, sku, qty)) {
+                cout << "Sale could not be completed. Stock was not changed." << endl;
+                continue;
+            }
             cout << "Subtotal: " << originalAmount << endl;
             cout << "Discount: 0 None, 1 Percentage, 2 Flat amount: ";
             cin >> discountChoice;
@@ -509,7 +519,7 @@ int main() {
             }
 
             if (paid) {
-                analytics.recordSale(originalAmount, p->getCostPrice() * qty, qty);
+                analytics.recordSale(bill.getSubtotal(), p->getCostPrice() * qty, qty);
                 cout << "Checkout successful. Thank you!" << endl;
                 if (p->isLowStock())
                     cout << "LOW STOCK ALERT: Reorder this product." << endl;
